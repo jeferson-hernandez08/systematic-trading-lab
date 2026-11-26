@@ -1,1 +1,1 @@
-# trading-intelligence-core
+# systematic-trading-lab

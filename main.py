@@ -38,22 +38,25 @@ def obtener_datos():
     
     return df
 
-def probar_swings():
-    # 1. Obtener los datos (usando la nueva función inteligente)
+def probar_estructura():
+    # 1. Obtener los datos
     df = obtener_datos()
     print(f"Datos cargados: {len(df)} velas.")
     
     # 2. Inicializar nuestra clase de estructura de mercado
     estructura = EstructuraMercado(df, n_velas=2)
     
-    # 3. Calcular los swings
-    df_con_swings = estructura.calcular_swings()
+    # 3. Calcular los swings PRIMERO (porque el BOS depende de ellos)
+    estructura.calcular_swings()
     
-    # 4. Filtrar y mostrar solo las filas donde hubo un Swing
-    swings_detectados = df_con_swings[(df_con_swings['swing_high'] == True) | (df_con_swings['swing_low'] == True)]
+    # 4. Calcular el BOS
+    df_final = estructura.detectar_bos()
     
-    print("\nÚltimos 10 Swings detectados en el mercado:")
-    print(swings_detectados[['high', 'low', 'swing_high', 'swing_low']].tail(10))
+    # 5. Filtrar para mostrar solo donde hubo un BOS
+    bos_detectados = df_final[(df_final['bos_bullish'] == True) | (df_final['bos_bearish'] == True)]
+    
+    print("\nÚltimos 10 BOS (Break of Structure) detectados en el mercado:")
+    print(bos_detectados[['close', 'bos_bullish', 'bos_bearish']].tail(10))
 
 if __name__ == "__main__":
-    probar_swings()
+    probar_estructura()

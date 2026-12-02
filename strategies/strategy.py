@@ -10,30 +10,50 @@ class EstructuraMercado:
         self.n = n_velas
 
     def calcular_swings(self):
-        """
-        Calcula los Swing Highs y Swing Lows.
-        """
-        # Creamos columnas vacías para guardar los swings
+        """Calcula los Swing Highs y Swing Lows."""
         self.df['swing_high'] = False
         self.df['swing_low'] = False
 
-        # Iteramos desde la vela 'n' hasta el final (menos 'n')
         for i in range(self.n, len(self.df) - self.n):
-            
             # Lógica para Swing High
-            # Si el máximo actual es mayor que los 'n' máximos anteriores y posteriores
             max_izquierda = self.df['high'].iloc[i - self.n : i].max()
             max_derecha = self.df['high'].iloc[i + 1 : i + 1 + self.n].max()
-            
             if self.df['high'].iloc[i] > max_izquierda and self.df['high'].iloc[i] > max_derecha:
                 self.df.loc[self.df.index[i], 'swing_high'] = True
 
             # Lógica para Swing Low
-            # Si el mínimo actual es menor que los 'n' mínimos anteriores y posteriores
             min_izquierda = self.df['low'].iloc[i - self.n : i].min()
             min_derecha = self.df['low'].iloc[i + 1 : i + 1 + self.n].min()
-            
             if self.df['low'].iloc[i] < min_izquierda and self.df['low'].iloc[i] < min_derecha:
                 self.df.loc[self.df.index[i], 'swing_low'] = True
+                
+        return self.df
+
+    def detectar_bos(self):
+        """Detecta las rupturas de estructura (BOS) basándose en el cierre de la vela."""
+        self.df['bos_bullish'] = False
+        self.df['bos_bearish'] = False
+
+        ultimo_swing_high = None
+        ultimo_swing_low = None
+
+        for i in range(len(self.df)):
+            # 1. Actualizamos los últimos swings conocidos
+            if self.df['swing_high'].iloc[i]:
+                ultimo_swing_high = self.df['high'].iloc[i]
+            if self.df['swing_low'].iloc[i]:
+                ultimo_swing_low = self.df['low'].iloc[i]
+
+            cierre_actual = self.df['close'].iloc[i]
+
+            # 2. BOS Alcista (Rompemos el último Swing High)
+            if ultimo_swing_high is not None and cierre_actual > ultimo_swing_high:
+                self.df.loc[self.df.index[i], 'bos_bullish'] = True
+                ultimo_swing_high = None # Lo reiniciamos para no marcar la misma ruptura varias veces
+
+            # 3. BOS Bajista (Rompemos el último Swing Low)
+            if ultimo_swing_low is not None and cierre_actual < ultimo_swing_low:
+                self.df.loc[self.df.index[i], 'bos_bearish'] = True
+                ultimo_swing_low = None # Lo reiniciamos
 
         return self.df

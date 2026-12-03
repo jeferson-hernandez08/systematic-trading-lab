@@ -79,3 +79,30 @@ class EstructuraMercado:
                 self.df.loc[self.df.index[i], 'fvg_bearish'] = True
 
         return self.df
+
+    def detectar_order_blocks(self, lookback=3):
+        """
+        Detecta Order Blocks buscando la última vela de contra-tendencia 
+        antes de un BOS.
+        """
+        self.df['ob_bullish'] = False
+        self.df['ob_bearish'] = False
+
+        for i in range(1, len(self.df)):
+            # Si hay un BOS alcista en la vela actual
+            if self.df['bos_bullish'].iloc[i]:
+                # Miramos hacia atrás (hasta 'lookback' velas) buscando la última vela bajista
+                for j in range(i-1, max(0, i-lookback-1), -1):
+                    if self.df['close'].iloc[j] < self.df['open'].iloc[j]: # Si es bajista
+                        self.df.loc[self.df.index[j], 'ob_bullish'] = True
+                        break # Ya la encontramos, dejamos de buscar
+
+            # Si hay un BOS bajista en la vela actual
+            if self.df['bos_bearish'].iloc[i]:
+                # Miramos hacia atrás buscando la última vela alcista
+                for j in range(i-1, max(0, i-lookback-1), -1):
+                    if self.df['close'].iloc[j] > self.df['open'].iloc[j]: # Si es alcista
+                        self.df.loc[self.df.index[j], 'ob_bearish'] = True
+                        break # Ya la encontramos
+
+        return self.df

@@ -53,9 +53,12 @@ def probar_estructura():
     df_con_bos = estructura.detectar_bos()
     
     # 5. Calcular los FVG (Fair Value Gaps)
-    df_final = estructura.detectar_fvg()
-    
-    # --- MOSTRAR RESULTADOS ---
+    estructura.detectar_fvg()
+
+    # 6. Calcular los Order Block
+    df_final = estructura.detectar_order_blocks(lookback=15)
+
+   # --- MOSTRAR RESULTADOS ---
     
     # Filtro para BOS
     bos_detectados = df_final[(df_final['bos_bullish'] == True) | (df_final['bos_bearish'] == True)]
@@ -66,6 +69,11 @@ def probar_estructura():
     fvgs_detectados = df_final[(df_final['fvg_bullish'] == True) | (df_final['fvg_bearish'] == True)]
     print("\nÚltimos 10 Fair Value Gaps (FVG) detectados en el mercado:")
     print(fvgs_detectados[['close', 'fvg_bullish', 'fvg_bearish']].tail(10))
+
+    # Filtro para Order Blocks
+    obs_detectados = df_final[(df_final['ob_bullish'] == True) | (df_final['ob_bearish'] == True)]
+    print("\nÚltimos 10 Order Blocks (OB) detectados en el mercado:")
+    print(obs_detectados[['open', 'close', 'ob_bullish', 'ob_bearish']].tail(10))
 
 if __name__ == "__main__":
     probar_estructura()

@@ -2,6 +2,7 @@ import yfinance as yf
 import pandas as pd
 import os
 from strategies.strategy import EstructuraMercado
+from backtest.engine import Backtester  # Importamos el motor de simulación
 
 def obtener_datos():
     """Verifica si el CSV existe, si no, lo descarga y lo limpia."""
@@ -38,42 +39,48 @@ def obtener_datos():
     
     return df
 
-def probar_estructura():
+def ejecutar_backtest():
     # 1. Obtener los datos
     df = obtener_datos()
     print(f"Datos cargados: {len(df)} velas.")
     
-    # 2. Inicializar nuestra clase de estructura de mercado
+    # 2. Inicializar y calcular la estructura de mercado
+    print("🔍 Calculando Swings, BOS, FVGs y Order Blocks...")
     estructura = EstructuraMercado(df, n_velas=2)
-    
-    # 3. Calcular los swings PRIMERO (porque el BOS depende de ellos)
     estructura.calcular_swings()
-    
-    # 4. Calcular el BOS
-    df_con_bos = estructura.detectar_bos()
-    
-    # 5. Calcular los FVG (Fair Value Gaps)
+    estructura.detectar_bos()
     estructura.detectar_fvg()
-
-    # 6. Calcular los Order Block
     df_final = estructura.detectar_order_blocks(lookback=15)
 
-   # --- MOSTRAR RESULTADOS ---
-    
-    # Filtro para BOS
-    bos_detectados = df_final[(df_final['bos_bullish'] == True) | (df_final['bos_bearish'] == True)]
-    print("\nÚltimos 10 BOS (Break of Structure) detectados en el mercado:")
-    print(bos_detectados[['close', 'bos_bullish', 'bos_bearish']].tail(10))
+    # 3. Ejecutar el Backtest
+    print("\n--- 🚀 INICIANDO SIMULACIÓN DE TRADING (BACKTEST) ---")
+    # Configuramos un Riesgo:Beneficio de 2.0 (arriesgamos 1 para ganar 2)
+    backtester = Backtester(df_final, riesgo_beneficio=2.0) 
+    resultados = backtester.simular()
 
-    # Filtro para FVG
-    fvgs_detectados = df_final[(df_final['fvg_bullish'] == True) | (df_final['fvg_bearish'] == True)]
-    print("\nÚltimos 10 Fair Value Gaps (FVG) detectados en el mercado:")
-    print(fvgs_detectados[['close', 'fvg_bullish', 'fvg_bearish']].tail(10))
-
-    # Filtro para Order Blocks
-    obs_detectados = df_final[(df_final['ob_bullish'] == True) | (df_final['ob_bearish'] == True)]
-    print("\nÚltimos 10 Order Blocks (OB) detectados en el mercado:")
-    print(obs_detectados[['open', 'close', 'ob_bullish', 'ob_bearish']].tail(10))
+    # 4. Mostrar Resultados y Métricas
+    if len(resultados) == 0:
+        print("❌ No se encontraron operaciones con estas reglas.")
+    else:
+        print(f"Total de operaciones simuladas: {len(resultados)}")
+        
+        # Contar ganadas y perdidas
+        ganadas = len(resultados[resultados['resultado'] == 'TP'])
+        perdidas = len(resultados[resultados['resultado'] == 'SL'])
+        
+        # Calcular Win Rate
+        win_rate = (ganadas / len(resultados)) * 100
+        
+        # Calcular Profit Factor (PnL Total)
+        pnl_total = resultados['pnl'].sum()
+        
+        print(f"✅ Ganadas (Take Profit): {ganadas}")
+        print(f"❌ Perdidas (Stop Loss): {perdidas}")
+        print(f"🎯 Win Rate (Porcentaje de acierto): {win_rate:.2f}%")
+        print(f"💰 PnL Total (en múltiplos de riesgo 'R'): {pnl_total:.2f} R")
+        
+        print("\nÚltimas 10 operaciones simuladas:")
+        print(resultados.tail(10))
 
 if __name__ == "__main__":
-    probar_estructura()
+    ejecutar_backtest()

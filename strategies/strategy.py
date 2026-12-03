@@ -57,3 +57,25 @@ class EstructuraMercado:
                 ultimo_swing_low = None # Lo reiniciamos
 
         return self.df
+
+    
+    def detectar_fvg(self):
+        """
+        Detecta Fair Value Gaps (FVG) usando el patrón de 3 velas.
+        """
+        self.df['fvg_bullish'] = False
+        self.df['fvg_bearish'] = False
+
+        # Empezamos desde la vela 3 (índice 2)
+        for i in range(2, len(self.df)):
+            # --- FVG ALCISTA ---
+            # Si el mínimo de la vela actual (3) es mayor que el máximo de la vela 1 (i-2)
+            if self.df['low'].iloc[i] > self.df['high'].iloc[i-2]:
+                self.df.loc[self.df.index[i], 'fvg_bullish'] = True
+            
+            # --- FVG BAJISTA ---
+            # Si el máximo de la vela actual (3) es menor que el mínimo de la vela 1 (i-2)
+            if self.df['high'].iloc[i] < self.df['low'].iloc[i-2]:
+                self.df.loc[self.df.index[i], 'fvg_bearish'] = True
+
+        return self.df

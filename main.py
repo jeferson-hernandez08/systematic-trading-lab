@@ -50,13 +50,22 @@ def probar_estructura():
     estructura.calcular_swings()
     
     # 4. Calcular el BOS
-    df_final = estructura.detectar_bos()
+    df_con_bos = estructura.detectar_bos()
     
-    # 5. Filtrar para mostrar solo donde hubo un BOS
+    # 5. Calcular los FVG (Fair Value Gaps)
+    df_final = estructura.detectar_fvg()
+    
+    # --- MOSTRAR RESULTADOS ---
+    
+    # Filtro para BOS
     bos_detectados = df_final[(df_final['bos_bullish'] == True) | (df_final['bos_bearish'] == True)]
-    
     print("\nÚltimos 10 BOS (Break of Structure) detectados en el mercado:")
     print(bos_detectados[['close', 'bos_bullish', 'bos_bearish']].tail(10))
+
+    # Filtro para FVG
+    fvgs_detectados = df_final[(df_final['fvg_bullish'] == True) | (df_final['fvg_bearish'] == True)]
+    print("\nÚltimos 10 Fair Value Gaps (FVG) detectados en el mercado:")
+    print(fvgs_detectados[['close', 'fvg_bullish', 'fvg_bearish']].tail(10))
 
 if __name__ == "__main__":
     probar_estructura()

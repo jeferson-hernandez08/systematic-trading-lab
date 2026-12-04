@@ -5,67 +5,83 @@ class Backtester:
         self.df = df
         self.rr = riesgo_beneficio
         self.trades = []
+        
+        # 1. FILTRO DE TENDENCIA: Calculamos la EMA de 200 periodos
+        self.df['ema_200'] = self.df['close'].ewm(span=200, adjust=False).mean()
 
     def simular(self):
-        """
-        Simula las operaciones vela por vela.
-        """
         en_operacion = False
         
-        for i in range(20, len(self.df)): # Empezamos en 20 para tener historia
+        # Variables para guardar las zonas exactas de los Order Blocks
+        ob_bullish_alto = None
+        ob_bullish_bajo = None
+        ob_bearish_alto = None
+        ob_bearish_bajo = None
+
+        # Empezamos en 200 para darle tiempo a la EMA de calcularse bien
+        for i in range(200, len(self.df)):
+            vela = self.df.iloc[i]
+            
+            # --- GESTIÓN DE OPERACIONES ABIERTAS ---
             if en_operacion:
-                # Si ya estamos en una operación, revisamos si tocó SL o TP en la vela actual
-                vela = self.df.iloc[i]
-                
                 if self.tipo_operacion == 'BUY':
-                    # Revisamos si el mínimo tocó el Stop Loss
                     if vela['low'] <= self.sl:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'BUY', 'resultado': 'SL', 'pnl': -1.0})
                         en_operacion = False
-                    # Revisamos si el máximo tocó el Take Profit
                     elif vela['high'] >= self.tp:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'BUY', 'resultado': 'TP', 'pnl': self.rr})
                         en_operacion = False
                         
                 elif self.tipo_operacion == 'SELL':
-                    # Revisamos si el máximo tocó el Stop Loss
                     if vela['high'] >= self.sl:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'SELL', 'resultado': 'SL', 'pnl': -1.0})
                         en_operacion = False
-                    # Revisamos si el mínimo tocó el Take Profit
                     elif vela['low'] <= self.tp:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'SELL', 'resultado': 'TP', 'pnl': self.rr})
                         en_operacion = False
                 
-                continue # Si estamos en operación, pasamos a la siguiente vela
+                continue # Si estamos en op, pasamos a la siguiente vela
 
-            # Si no estamos en operación, buscamos señales de entrada
-            vela_actual = self.df.iloc[i]
-            
-            # --- LÓGICA DE COMPRA (BULLISH) ---
-            # 1. Si hubo un BOS alcista reciente (en las últimas 5 velas)
-            bos_reciente = self.df['bos_bullish'].iloc[i-5:i].any()
-            
-            # 2. Si la vela actual toca un FVG alcista o un OB alcista
-            toca_fvg = vela_actual['low'] <= self.df['high'].iloc[i-1] # Simplificación: toca la zona del FVG
-            toca_ob = vela_actual['low'] <= self.df['high'].iloc[i-1] # Simplificación: toca la zona del OB
-            
-            if bos_reciente and (toca_fvg or toca_ob):
-                self.tipo_operacion = 'BUY'
-                self.sl = vela_actual['low'] * 0.999 # SL un poquito debajo del mínimo actual
-                distancia_riesgo = vela_actual['close'] - self.sl
-                self.tp = vela_actual['close'] + (distancia_riesgo * self.rr) # TP usando el R:R
-                en_operacion = True
+            # --- ACTUALIZACIÓN DE ZONAS DE ORDER BLOCKS ---
+            # Si el radar detectó un OB, guardamos sus niveles exactos
+            if vela['ob_bullish']:
+                ob_bullish_alto = vela['high']
+                ob_bullish_bajo = vela['low']
+                
+            if vela['ob_bearish']:
+                ob_bearish_alto = vela['high']
+                ob_bearish_bajo = vela['low']
 
-            # --- LÓGICA DE VENTA (BEARISH) ---
-            # 1. Si hubo un BOS bajista reciente
-            bos_bajista_reciente = self.df['bos_bearish'].iloc[i-5:i].any()
-            
-            if bos_bajista_reciente and (toca_fvg or toca_ob):
-                self.tipo_operacion = 'SELL'
-                self.sl = vela_actual['high'] * 1.001 # SL un poquito arriba del máximo actual
-                distancia_riesgo = self.sl - vela_actual['close']
-                self.tp = vela_actual['close'] - (distancia_riesgo * self.rr)
-                en_operacion = True
+            # --- LÓGICA DE ENTRADA ---
+            tendencia_alcista = vela['close'] > vela['ema_200']
+            tendencia_bajista = vela['close'] < vela['ema_200']
+
+            # COMPRA: Tendencia alcista + Reacción en la mecha del OB alcista
+            if tendencia_alcista and ob_bullish_alto is not None:
+                # Si el mínimo de la vela toca el techo del OB (la mecha reacciona)
+                if vela['low'] <= ob_bullish_alto and vela['close'] > ob_bullish_bajo:
+                    self.tipo_operacion = 'BUY'
+                    self.sl = ob_bullish_bajo * 0.999 # SL un poco debajo del OB
+                    distancia_riesgo = vela['close'] - self.sl
+                    self.tp = vela['close'] + (distancia_riesgo * self.rr)
+                    en_operacion = True
+                    
+                    # Consumimos el OB (ya lo usamos para entrar)
+                    ob_bullish_alto = None
+                    ob_bullish_bajo = None
+
+            # VENTA: Tendencia bajista + Reacción en la mecha del OB bajista
+            elif tendencia_bajista and ob_bearish_bajo is not None:
+                # Si el máximo de la vela toca el piso del OB (la mecha reacciona)
+                if vela['high'] >= ob_bearish_bajo and vela['close'] < ob_bearish_alto:
+                    self.tipo_operacion = 'SELL'
+                    self.sl = ob_bearish_alto * 1.001 # SL un poco arriba del OB
+                    distancia_riesgo = self.sl - vela['close']
+                    self.tp = vela['close'] - (distancia_riesgo * self.rr)
+                    en_operacion = True
+                    
+                    # Consumimos el OB
+                    ob_bearish_alto = None
+                    ob_bearish_bajo = None
 
         return pd.DataFrame(self.trades)

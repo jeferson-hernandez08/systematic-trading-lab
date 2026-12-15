@@ -57,6 +57,31 @@ def ejecutar_backtest():
     # Configuramos un Riesgo:Beneficio de 2.0 (arriesgamos 1 para ganar 2)
     backtester = Backtester(df_final, riesgo_beneficio=2.0) 
     resultados = backtester.simular()
+    # --- DIAGNÓSTICO TEMPORAL (CORREGIDO) ---
+    print("\n📊 DIAGNÓSTICO POR AÑO:")
+
+    bos_bull = df_final[df_final['bos_bullish']]
+    bos_bear = df_final[df_final['bos_bearish']]
+    ob_bull  = df_final[df_final['ob_bullish']]
+    ob_bear  = df_final[df_final['ob_bearish']]
+
+    print("BOS bullish por año:")
+    print(bos_bull.groupby(bos_bull.index.year).size())
+
+    print("\nBOS bearish por año:")
+    print(bos_bear.groupby(bos_bear.index.year).size())
+
+    print("\nOB bullish por año:")
+    print(ob_bull.groupby(ob_bull.index.year).size())
+
+    print("\nOB bearish por año:")
+    print(ob_bear.groupby(ob_bear.index.year).size())
+
+    if len(resultados) > 0:
+        print("\nTrades por año:")
+        print(resultados['fecha'].dt.year.value_counts().sort_index())
+        print(f"\nRango real: {resultados['fecha'].min()} → {resultados['fecha'].max()}")
+    # --- FIN DIAGNÓSTICO ---
 
     # 4. Mostrar Resultados y Métricas
     if len(resultados) == 0:

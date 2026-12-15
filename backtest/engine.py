@@ -61,11 +61,15 @@ class Backtester:
             tendencia_alcista = vela['close'] > vela['ema_200']
             tendencia_bajista = vela['close'] < vela['ema_200']
 
-            # COMPRA: tendencia alcista + reacción en mecha del OB alcista
+            # COMPRA: tendencia alcista + mecha en OB + vela de confirmación alcista
             if tendencia_alcista and obs_bullish:
                 for ob in obs_bullish:
-                    # La vela debe ser posterior al OB y hacer mecha en la zona
-                    if ob['idx'] < i and vela['low'] <= ob['alto'] and vela['close'] > ob['bajo']:
+                    # La vela debe ser posterior al OB, hacer mecha en la zona
+                    # y cerrar alcista (confirmación de rechazo)
+                    if (ob['idx'] < i
+                            and vela['low'] <= ob['alto']
+                            and vela['close'] > ob['bajo']
+                            and vela['close'] > vela['open']):  # ← vela alcista
                         self.tipo_operacion = 'BUY'
                         self.sl = ob['bajo'] * 0.999
                         distancia_riesgo = vela['close'] - self.sl
@@ -74,10 +78,13 @@ class Backtester:
                         obs_bullish.remove(ob)  # consumimos SOLO este OB
                         break
 
-            # VENTA: tendencia bajista + reacción en mecha del OB bajista
+            # VENTA: tendencia bajista + mecha en OB + vela de confirmación bajista
             elif tendencia_bajista and obs_bearish:
                 for ob in obs_bearish:
-                    if ob['idx'] < i and vela['high'] >= ob['bajo'] and vela['close'] < ob['alto']:
+                    if (ob['idx'] < i
+                            and vela['high'] >= ob['bajo']
+                            and vela['close'] < ob['alto']
+                            and vela['close'] < vela['open']):  # ← vela bajista
                         self.tipo_operacion = 'SELL'
                         self.sl = ob['alto'] * 1.001
                         distancia_riesgo = self.sl - vela['close']

@@ -1,45 +1,28 @@
 import pandas as pd
 
 class Backtester:
-    def __init__(self, df, riesgo_beneficio=2.0, max_edad_ob=200):
+    def __init__(self, df, riesgo_beneficio=2.0):
         self.df = df
         self.rr = riesgo_beneficio
         self.trades = []
-        self.max_edad_ob = max_edad_ob
-
-        # Filtro de tendencia macro: EMA de 200
+        
+        # 1. FILTRO DE TENDENCIA: Calculamos la EMA de 200 periodos
         self.df['ema_200'] = self.df['close'].ewm(span=200, adjust=False).mean()
 
     def simular(self):
         en_operacion = False
+        
+        # Variables para guardar las zonas exactas de los Order Blocks
+        ob_bullish_alto = None
+        ob_bullish_bajo = None
+        ob_bearish_alto = None
+        ob_bearish_bajo = None
 
-        # Listas de Order Blocks activos (en vez de una sola variable)
-        obs_bullish = []   # [{'alto':..., 'bajo':..., 'idx':...}, ...]
-        obs_bearish = []
-
-        # Empezamos en 200 para que la EMA tenga datos
+        # Empezamos en 200 para darle tiempo a la EMA de calcularse bien
         for i in range(200, len(self.df)):
             vela = self.df.iloc[i]
-
-            # --- 1. REGISTRAR NUEVOS ORDER BLOCKS (siempre, aunque haya trade abierto) ---
-            if vela['ob_bullish']:
-                obs_bullish.append({'alto': vela['high'], 'bajo': vela['low'], 'idx': i})
-            if vela['ob_bearish']:
-                obs_bearish.append({'alto': vela['high'], 'bajo': vela['low'], 'idx': i})
-
-            # --- 2. LIMPIAR OBs VIEJOS O INVALIDados ---
-            # Alcista: se invalida si el cierre rompe por debajo del bajo del OB
-            obs_bullish = [
-                ob for ob in obs_bullish
-                if (i - ob['idx']) <= self.max_edad_ob and vela['close'] > ob['bajo']
-            ]
-            # Bajista: se invalida si el cierre rompe por encima del alto del OB
-            obs_bearish = [
-                ob for ob in obs_bearish
-                if (i - ob['idx']) <= self.max_edad_ob and vela['close'] < ob['alto']
-            ]
-
-            # --- 3. GESTIÓN DE OPERACIÓN ABIERTA ---
+            
+            # --- GESTIÓN DE OPERACIONES ABIERTAS ---
             if en_operacion:
                 if self.tipo_operacion == 'BUY':
                     if vela['low'] <= self.sl:
@@ -48,6 +31,7 @@ class Backtester:
                     elif vela['high'] >= self.tp:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'BUY', 'resultado': 'TP', 'pnl': self.rr})
                         en_operacion = False
+                        
                 elif self.tipo_operacion == 'SELL':
                     if vela['high'] >= self.sl:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'SELL', 'resultado': 'SL', 'pnl': -1.0})
@@ -55,42 +39,49 @@ class Backtester:
                     elif vela['low'] <= self.tp:
                         self.trades.append({'fecha': self.df.index[i], 'tipo': 'SELL', 'resultado': 'TP', 'pnl': self.rr})
                         en_operacion = False
-                continue  # si estamos en op, pasamos a la siguiente vela
+                
+                continue # Si estamos en op, pasamos a la siguiente vela
 
-            # --- 4. LÓGICA DE ENTRADA ---
+            # --- ACTUALIZACIÓN DE ZONAS DE ORDER BLOCKS ---
+            # Si el radar detectó un OB, guardamos sus niveles exactos
+            if vela['ob_bullish']:
+                ob_bullish_alto = vela['high']
+                ob_bullish_bajo = vela['low']
+                
+            if vela['ob_bearish']:
+                ob_bearish_alto = vela['high']
+                ob_bearish_bajo = vela['low']
+
+            # --- LÓGICA DE ENTRADA ---
             tendencia_alcista = vela['close'] > vela['ema_200']
             tendencia_bajista = vela['close'] < vela['ema_200']
 
-            # COMPRA: tendencia alcista + mecha en OB + vela de confirmación alcista
-            if tendencia_alcista and obs_bullish:
-                for ob in obs_bullish:
-                    # La vela debe ser posterior al OB, hacer mecha en la zona
-                    # y cerrar alcista (confirmación de rechazo)
-                    if (ob['idx'] < i
-                            and vela['low'] <= ob['alto']
-                            and vela['close'] > ob['bajo']
-                            and vela['close'] > vela['open']):  # ← vela alcista
-                        self.tipo_operacion = 'BUY'
-                        self.sl = ob['bajo'] * 0.999
-                        distancia_riesgo = vela['close'] - self.sl
-                        self.tp = vela['close'] + (distancia_riesgo * self.rr)
-                        en_operacion = True
-                        obs_bullish.remove(ob)  # consumimos SOLO este OB
-                        break
+            # COMPRA: Tendencia alcista + Reacción en la mecha del OB alcista
+            if tendencia_alcista and ob_bullish_alto is not None:
+                # Si el mínimo de la vela toca el techo del OB (la mecha reacciona)
+                if vela['low'] <= ob_bullish_alto and vela['close'] > ob_bullish_bajo:
+                    self.tipo_operacion = 'BUY'
+                    self.sl = ob_bullish_bajo * 0.999 # SL un poco debajo del OB
+                    distancia_riesgo = vela['close'] - self.sl
+                    self.tp = vela['close'] + (distancia_riesgo * self.rr)
+                    en_operacion = True
+                    
+                    # Consumimos el OB (ya lo usamos para entrar)
+                    ob_bullish_alto = None
+                    ob_bullish_bajo = None
 
-            # VENTA: tendencia bajista + mecha en OB + vela de confirmación bajista
-            elif tendencia_bajista and obs_bearish:
-                for ob in obs_bearish:
-                    if (ob['idx'] < i
-                            and vela['high'] >= ob['bajo']
-                            and vela['close'] < ob['alto']
-                            and vela['close'] < vela['open']):  # ← vela bajista
-                        self.tipo_operacion = 'SELL'
-                        self.sl = ob['alto'] * 1.001
-                        distancia_riesgo = self.sl - vela['close']
-                        self.tp = vela['close'] - (distancia_riesgo * self.rr)
-                        en_operacion = True
-                        obs_bearish.remove(ob)
-                        break
+            # VENTA: Tendencia bajista + Reacción en la mecha del OB bajista
+            elif tendencia_bajista and ob_bearish_bajo is not None:
+                # Si el máximo de la vela toca el piso del OB (la mecha reacciona)
+                if vela['high'] >= ob_bearish_bajo and vela['close'] < ob_bearish_alto:
+                    self.tipo_operacion = 'SELL'
+                    self.sl = ob_bearish_alto * 1.001 # SL un poco arriba del OB
+                    distancia_riesgo = self.sl - vela['close']
+                    self.tp = vela['close'] - (distancia_riesgo * self.rr)
+                    en_operacion = True
+                    
+                    # Consumimos el OB
+                    ob_bearish_alto = None
+                    ob_bearish_bajo = None
 
         return pd.DataFrame(self.trades)

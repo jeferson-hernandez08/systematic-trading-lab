@@ -1,5 +1,22 @@
-Estoy realizando sin proyecto llamado systematic trading lab, tarta de realización de programar y sistematizar
-mi estrategia de tradign a traves de codigo python y usando librerias , la estrategia de ella ICT una estrategia
-usuando la oferta y la demanda, order bolocks , etc. que ya observando el código te daras cuenta de esta estrategia. 
+Estoy realizando un proyecto llamado systematic trading lab, trata de realización de programar y sistematizar
+mi estrategia de traiding a traves de codigo python y usando librerias , la estrategia se llama ICT una estrategia
+usuando la oferta y demanda, order bolocks , etc. que ya observando el código te daras cuenta de esta estrategia
+ya que tengo un buen avance. 
 Te comparto el código completo con los datos que esta generando actualmente, ya compartiendote todo ya te 
 das cuenta del código, estrategia, datos, etc . Confirmame si entiendes todo:
+C:\Users\user\Desktop\systematic-trading-lab\backtest\engine.py:
+
+
+C:\Users\user\Desktop\systematic-trading-lab\strategies\strategy.py:
+
+
+C:\Users\user\Desktop\systematic-trading-lab\main.py:
+
+
+
+
+
+
+
+
+

@@ -5,42 +5,40 @@ from strategies.strategy import EstructuraMercado
 from backtest.engine import Backtester
 
 # ============================ CONFIGURACIÓN ============================
-SIMULATION_YEAR = 2026          # Año objetivo del reporte
+SIMULATION_YEAR = 2026
 SYMBOL = 'EURUSD=X'
-BAR_HOURS = 4                   # 4H (resampleado desde 1H)
-OB_LOOKBACK = 15                # velas 4H hacia atrás para buscar OB
-SWING_N = 2                     # n_velas para swings (izq y der)
-RR = 2.0                        # Riesgo:Beneficio
+BAR_HOURS = 4
+OB_LOOKBACK = 15
+SWING_N = 2
+RR = 2.0
 EMA_PERIOD = 200
 
-# --- Sesión de entradas (UTC) ---
-# Ajusta a TU "tarde" real:
-#   Madrid invierno (CET):  13:00-19:00 UTC  -> (13, 19)
-#   Madrid verano  (CEST):  12:00-18:00 UTC  -> (12, 18)
-#   NY morning killzone:    11:00-15:00 UTC  -> (11, 15)
-#   NY afternoon:           18:00-22:00 UTC  -> (18, 22)
 SESSION_START_UTC = 12
 SESSION_END_UTC = 18
+
+# Configs a comparar
+CONFIGS = [
+    ('touch (baseline)',            dict(confirmacion_entrada='touch')),
+    ('touch + daily_bias',          dict(confirmacion_entrada='touch', daily_bias_filter=True)),
+    ('touch + ema_gap 0.3%',        dict(confirmacion_entrada='touch', ema_gap_min=0.003)),
+    ('touch + bar_sl',              dict(confirmacion_entrada='touch', sl_mode='bar_extreme')),
+    ('touch + daily_bias + ema_gap', dict(confirmacion_entrada='touch',
+                                          daily_bias_filter=True, ema_gap_min=0.003)),
+]
 # =======================================================================
 
 
 def obtener_datos():
-    """
-    Descarga 1H de EURUSD (yfinance, ~730 días) y resamplea a 4H.
-    Cachea en data/EURUSD_4H.csv.
-    """
     os.makedirs('data', exist_ok=True)
     ruta_archivo = os.path.join('data', 'EURUSD_4H.csv')
 
     if os.path.exists(ruta_archivo):
         print(f"✅ Archivo encontrado: {ruta_archivo}")
-        # index_col=0 evita depender del nombre (Date/Datetime/...)
         return pd.read_csv(ruta_archivo, index_col=0, parse_dates=True)
 
-    print("⚠️ Archivo no encontrado. Descargando 1H de EURUSD (máx ~730 días)...")
+    print("⚠️ Archivo no encontrado. Descargando 1H de EURUSD (~730 días)...")
     ticker_obj = yf.Ticker(SYMBOL)
     df_1h = ticker_obj.history(period='730d', interval='1h')
-
     if df_1h.empty:
         raise RuntimeError("No se pudieron descargar datos de yfinance.")
 
@@ -63,7 +61,6 @@ def obtener_datos():
         'close': 'last', 'volume': 'sum',
     }).dropna()
 
-    # Nombre fijo para el índice en el CSV
     df_4h.index.name = 'Date'
     df_4h.to_csv(ruta_archivo, index_label='Date')
     print(f"✅ Datos 4H guardados: {len(df_4h)} velas.")
@@ -71,82 +68,105 @@ def obtener_datos():
     return df_4h
 
 
+def reportar_metricas(resultados, etiqueta):
+    if resultados is None or len(resultados) == 0:
+        print(f"\n=== {etiqueta} ===\n  Sin trades.")
+        return
+    g = len(resultados[resultados['resultado'] == 'TP'])
+    p = len(resultados[resultados['resultado'] == 'SL'])
+    wr = g / len(resultados) * 100
+    pnl = resultados['pnl'].sum()
+    exp = pnl / len(resultados)
+    print(f"\n=== {etiqueta} ===")
+    print(f"Trades: {len(resultados)} | TP: {g} | SL: {p}")
+    print(f"WR: {wr:.2f}% | PnL: {pnl:.2f} R | Expectancy: {exp:.3f} R/trade")
+
+    res = resultados.copy()
+    res['año'] = res['fecha_entrada'].dt.year
+    for año, grp in res.groupby('año'):
+        g_a = len(grp[grp['resultado'] == 'TP'])
+        wr_a = g_a / len(grp) * 100
+        pnl_a = grp['pnl'].sum()
+        print(f"  {año}: {len(grp):3d} trades | WR {wr_a:5.1f}% | PnL {pnl_a:+6.2f} R")
+
+
+def diagnosticar_trades(resultados, etiqueta):
+    if len(resultados) == 0:
+        return
+    print(f"\n--- Diagnóstico '{etiqueta}' ---")
+    print("Por dirección:")
+    for tipo in ['BUY', 'SELL']:
+        grp = resultados[resultados['tipo'] == tipo]
+        if len(grp) > 0:
+            wr = len(grp[grp['resultado'] == 'TP']) / len(grp) * 100
+            pnl = grp['pnl'].sum()
+            print(f"  {tipo:4s}: {len(grp):3d} trades | WR {wr:5.1f}% | PnL {pnl:+6.2f} R")
+
+    res = resultados.copy()
+    res['hora_real'] = (res['fecha_entrada'] + pd.Timedelta(hours=4)).dt.hour
+    print("Por hora real de entrada (UTC):")
+    for hora, grp in res.groupby('hora_real'):
+        wr = len(grp[grp['resultado'] == 'TP']) / len(grp) * 100
+        pnl = grp['pnl'].sum()
+        print(f"  {hora:02d}:00 → {len(grp):3d} trades | WR {wr:5.1f}% | PnL {pnl:+6.2f} R")
+
+
 def ejecutar_backtest():
     df = obtener_datos()
-    print(f"\nDatos cargados: {len(df)} velas 4H.")
-    print(f"Rango: {df.index.min()} → {df.index.max()}")
-    print(f"Simulación objetivo: {SIMULATION_YEAR}")
-    print(f"Sesión de entradas (UTC): {SESSION_START_UTC}:00 → {SESSION_END_UTC}:00")
+    print(f"\nDatos: {len(df)} velas 4H ({df.index.min()} → {df.index.max()})")
+    print(f"Simulación objetivo: {SIMULATION_YEAR} | Sesión UTC: {SESSION_START_UTC}:00-{SESSION_END_UTC}:00")
 
-    # --- Warm-up check ---
-    warmup_velas = 200  # EMA200 en 4H
-    if len(df) < warmup_velas + 10:
-        print(f"⚠️ Muy pocas velas ({len(df)}) para EMA{EMA_PERIOD} en 4H.")
+    if len(df) < EMA_PERIOD + 10:
+        print(f"⚠️ Muy pocas velas para EMA{EMA_PERIOD}.")
         return
 
-    # --- Detección de estructura ---
-    print("\n🔍 Calculando Swings, BOS, FVGs y Order Blocks...")
-    estructura = EstructuraMercado(df, n_velas=SWING_N)
-    estructura.calcular_swings()
-    estructura.detectar_bos()
-    estructura.detectar_fvg()
-    df_final = estructura.detectar_order_blocks(lookback=OB_LOOKBACK)
+    print("\n🔍 Calculando estructura...")
+    est = EstructuraMercado(df, n_velas=SWING_N)
+    est.calcular_swings()
+    est.detectar_bos()
+    est.detectar_fvg()
+    df_final = est.detectar_order_blocks(lookback=OB_LOOKBACK)
 
-    # --- Diagnóstico por año ---
-    print("\n📊 DIAGNÓSTICO POR AÑO:")
-    for col in ['bos_bullish', 'bos_bearish', 'ob_bullish', 'ob_bearish']:
+    print("\n📊 Estructura por año:")
+    for col in ['bos_bullish', 'bos_bearish', 'ob_bullish', 'ob_bearish',
+                'ob_bullish_fvg', 'ob_bearish_fvg']:
         s = df_final.groupby(df_final.index.year)[col].sum()
-        print(f"\n{col}:")
-        print(s if len(s) > 0 else "  (ninguno)")
+        print(f"  {col}: {dict(s)}")
 
-    # --- Simulación ---
-    print("\n--- 🚀 INICIANDO SIMULACIÓN 4H (con filtro de sesión) ---")
-    backtester = Backtester(
-        df_final,
-        riesgo_beneficio=RR,
-        session_start_utc=SESSION_START_UTC,
-        session_end_utc=SESSION_END_UTC,
-        bar_hours=BAR_HOURS,
-        ema_period=EMA_PERIOD,
+    print("\n--- 🚀 Comparativa de configuraciones ---")
+    resultados = {}
+    for etiqueta, kwargs in CONFIGS:
+        bt = Backtester(df_final.copy(), riesgo_beneficio=RR,
+                        session_start_utc=SESSION_START_UTC,
+                        session_end_utc=SESSION_END_UTC,
+                        bar_hours=BAR_HOURS, ema_period=EMA_PERIOD,
+                        **kwargs)
+        res = bt.simular()
+        resultados[etiqueta] = res
+        reportar_metricas(res, etiqueta)
+
+    # Mejor por expectancy
+    mejor = max(
+        resultados,
+        key=lambda k: (resultados[k]['pnl'].sum() / len(resultados[k])
+                       if len(resultados[k]) > 0 else -999)
     )
-    resultados = backtester.simular()
+    print(f"\n\n========== DIAGNÓSTICO DETALLADO: '{mejor}' ==========")
+    diagnosticar_trades(resultados[mejor], mejor)
 
-    if len(resultados) == 0:
-        print("❌ No se encontraron operaciones con estas reglas.")
-        return
-
-    resultados['año'] = resultados['fecha'].dt.year
-    print("\nTrades por año:")
-    print(resultados['año'].value_counts().sort_index())
-    print(f"Rango real de trades: {resultados['fecha'].min()} → {resultados['fecha'].max()}")
-
-    # --- Reporte del año objetivo ---
-    res_year = resultados[resultados['año'] == SIMULATION_YEAR]
-    print(f"\n=== RESULTADOS {SIMULATION_YEAR} ===")
-
+    res_mejor = resultados[mejor]
+    res_year = res_mejor[res_mejor['fecha_entrada'].dt.year == SIMULATION_YEAR]
+    print(f"\n=== DETALLE {SIMULATION_YEAR} — '{mejor}' ===")
     if len(res_year) == 0:
-        print(f"❌ No hay trades en {SIMULATION_YEAR}.")
-        print(f"   Años disponibles: {sorted(resultados['año'].unique().tolist())}")
-        print("   → Si tu año objetivo aún no está en los datos, espera o cambia SIMULATION_YEAR.")
+        print("Sin trades en el año objetivo.")
         return
 
-    ganadas = len(res_year[res_year['resultado'] == 'TP'])
-    perdidas = len(res_year[res_year['resultado'] == 'SL'])
-    win_rate = (ganadas / len(res_year)) * 100
-    pnl_total = res_year['pnl'].sum()
-
-    print(f"Total trades: {len(res_year)}")
-    print(f"✅ TP: {ganadas}")
-    print(f"❌ SL: {perdidas}")
-    print(f"🎯 Win Rate: {win_rate:.2f}%")
-    print(f"💰 PnL: {pnl_total:.2f} R")
-    print(f"\nÚltimos 10 trades {SIMULATION_YEAR}:")
+    g = len(res_year[res_year['resultado'] == 'TP'])
+    p = len(res_year[res_year['resultado'] == 'SL'])
+    wr = g / len(res_year) * 100
+    pnl = res_year['pnl'].sum()
+    print(f"Trades: {len(res_year)} | TP: {g} | SL: {p} | WR: {wr:.2f}% | PnL: {pnl:.2f} R")
     print(res_year.tail(10))
-
-    # Frecuencia semanal media (para validar "1-2 tardes/semana")
-    if len(res_year) > 1:
-        semanas = (res_year['fecha'].max() - res_year['fecha'].min()).days / 7
-        print(f"\n📈 Frecuencia media: {len(res_year) / max(semanas, 1):.2f} trades/semana")
 
 
 if __name__ == "__main__":

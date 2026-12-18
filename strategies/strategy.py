@@ -1,12 +1,13 @@
 import pandas as pd
 
+
 class EstructuraMercado:
     def __init__(self, df, n_velas=2):
         self.df = df
         self.n = n_velas
 
     def calcular_swings(self):
-        """Swing highs/lows usando n velas a izquierda y derecha."""
+        """Swing highs/lows con n velas a izquierda y derecha."""
         self.df['swing_high'] = False
         self.df['swing_low'] = False
 
@@ -24,11 +25,7 @@ class EstructuraMercado:
         return self.df
 
     def detectar_bos(self):
-        """
-        BOS causal: un swing en la vela j SOLO es confirmable en j + n.
-        En la vela i, confirmamos el swing de (i - n) y usamos los últimos
-        swings confirmados para detectar BOS por cierre.
-        """
+        """BOS causal: swing confirmado tras n velas."""
         self.df['bos_bullish'] = False
         self.df['bos_bearish'] = False
 
@@ -36,7 +33,6 @@ class EstructuraMercado:
         ultimo_swing_low = None
 
         for i in range(len(self.df)):
-            # 1. Confirmar swing que ya lleva 'n' velas a la derecha
             confirm_idx = i - self.n
             if confirm_idx >= 0:
                 if self.df['swing_high'].iloc[confirm_idx]:
@@ -46,12 +42,10 @@ class EstructuraMercado:
 
             cierre = self.df['close'].iloc[i]
 
-            # 2. BOS alcista
             if ultimo_swing_high is not None and cierre > ultimo_swing_high:
                 self.df.loc[self.df.index[i], 'bos_bullish'] = True
                 ultimo_swing_high = None
 
-            # 3. BOS bajista
             if ultimo_swing_low is not None and cierre < ultimo_swing_low:
                 self.df.loc[self.df.index[i], 'bos_bearish'] = True
                 ultimo_swing_low = None
@@ -59,28 +53,41 @@ class EstructuraMercado:
         return self.df
 
     def detectar_fvg(self):
-        """Fair Value Gaps con patrón de 3 velas (informativo, aún no usado en entradas)."""
+        """FVG (3 velas) + guarda la zona (low/high) para usarla como confluencia."""
         self.df['fvg_bullish'] = False
         self.df['fvg_bearish'] = False
+        self.df['fvg_bullish_low'] = float('nan')
+        self.df['fvg_bullish_high'] = float('nan')
+        self.df['fvg_bearish_low'] = float('nan')
+        self.df['fvg_bearish_high'] = float('nan')
 
         for i in range(2, len(self.df)):
             if self.df['low'].iloc[i] > self.df['high'].iloc[i - 2]:
                 self.df.loc[self.df.index[i], 'fvg_bullish'] = True
+                self.df.loc[self.df.index[i], 'fvg_bullish_low'] = self.df['high'].iloc[i - 2]
+                self.df.loc[self.df.index[i], 'fvg_bullish_high'] = self.df['low'].iloc[i]
+
             if self.df['high'].iloc[i] < self.df['low'].iloc[i - 2]:
                 self.df.loc[self.df.index[i], 'fvg_bearish'] = True
+                self.df.loc[self.df.index[i], 'fvg_bearish_low'] = self.df['low'].iloc[i - 2]
+                self.df.loc[self.df.index[i], 'fvg_bearish_high'] = self.df['high'].iloc[i]
 
         return self.df
 
     def detectar_order_blocks(self, lookback=15):
         """
-        OB = última vela de contra-tendencia antes de un BOS.
-        Guardamos también el índice (posición) del BOS que lo valida,
-        para que el Backtester solo active la zona a partir de BOS+1.
+        OB = última vela de contra-tendencia antes del BOS.
+        Guarda también:
+          - ob_*_bos_idx: posición del BOS que lo valida (activación causal)
+          - ob_*_fvg: True si hay un FVG del mismo signo que solapa la zona OB
+                      entre la vela del OB y la del BOS.
         """
         self.df['ob_bullish'] = False
         self.df['ob_bearish'] = False
         self.df['ob_bullish_bos_idx'] = -1
         self.df['ob_bearish_bos_idx'] = -1
+        self.df['ob_bullish_fvg'] = False
+        self.df['ob_bearish_fvg'] = False
 
         for i in range(1, len(self.df)):
             if self.df['bos_bullish'].iloc[i]:
@@ -88,6 +95,18 @@ class EstructuraMercado:
                     if self.df['close'].iloc[j] < self.df['open'].iloc[j]:
                         self.df.loc[self.df.index[j], 'ob_bullish'] = True
                         self.df.loc[self.df.index[j], 'ob_bullish_bos_idx'] = int(i)
+
+                        ob_lo = self.df['low'].iloc[j]
+                        ob_hi = self.df['high'].iloc[j]
+                        fvg_ok = False
+                        for k in range(max(2, j - 2), i + 1):
+                            if self.df['fvg_bullish'].iloc[k]:
+                                f_lo = self.df['fvg_bullish_low'].iloc[k]
+                                f_hi = self.df['fvg_bullish_high'].iloc[k]
+                                if f_lo < ob_hi and f_hi > ob_lo:
+                                    fvg_ok = True
+                                    break
+                        self.df.loc[self.df.index[j], 'ob_bullish_fvg'] = fvg_ok
                         break
 
             if self.df['bos_bearish'].iloc[i]:
@@ -95,6 +114,18 @@ class EstructuraMercado:
                     if self.df['close'].iloc[j] > self.df['open'].iloc[j]:
                         self.df.loc[self.df.index[j], 'ob_bearish'] = True
                         self.df.loc[self.df.index[j], 'ob_bearish_bos_idx'] = int(i)
+
+                        ob_lo = self.df['low'].iloc[j]
+                        ob_hi = self.df['high'].iloc[j]
+                        fvg_ok = False
+                        for k in range(max(2, j - 2), i + 1):
+                            if self.df['fvg_bearish'].iloc[k]:
+                                f_lo = self.df['fvg_bearish_low'].iloc[k]
+                                f_hi = self.df['fvg_bearish_high'].iloc[k]
+                                if f_lo < ob_hi and f_hi > ob_lo:
+                                    fvg_ok = True
+                                    break
+                        self.df.loc[self.df.index[j], 'ob_bearish_fvg'] = fvg_ok
                         break
 
         return self.df

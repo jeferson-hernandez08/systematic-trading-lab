@@ -10,20 +10,19 @@ SYMBOL = 'EURUSD=X'
 BAR_HOURS = 4
 OB_LOOKBACK = 15
 SWING_N = 2
-RR = 2.0
+RR = 4.0                        # <-- CAMBIO: 1:2 → 1:4
 EMA_PERIOD = 200
 
 SESSION_START_UTC = 12
 SESSION_END_UTC = 18
 
-# Configs a comparar
 CONFIGS = [
-    ('touch (baseline)',            dict(confirmacion_entrada='touch')),
-    ('touch + daily_bias',          dict(confirmacion_entrada='touch', daily_bias_filter=True)),
-    ('touch + ema_gap 0.3%',        dict(confirmacion_entrada='touch', ema_gap_min=0.003)),
-    ('touch + bar_sl',              dict(confirmacion_entrada='touch', sl_mode='bar_extreme')),
-    ('touch + daily_bias + ema_gap', dict(confirmacion_entrada='touch',
-                                          daily_bias_filter=True, ema_gap_min=0.003)),
+    ('touch (baseline)',              dict(confirmacion_entrada='touch')),
+    ('touch + daily_bias',            dict(confirmacion_entrada='touch', daily_bias_filter=True)),
+    ('touch + ema_gap 0.3%',          dict(confirmacion_entrada='touch', ema_gap_min=0.003)),
+    ('touch + bar_sl',                dict(confirmacion_entrada='touch', sl_mode='bar_extreme')),
+    ('touch + daily_bias + ema_gap',  dict(confirmacion_entrada='touch',
+                                           daily_bias_filter=True, ema_gap_min=0.003)),
 ]
 # =======================================================================
 
@@ -31,7 +30,6 @@ CONFIGS = [
 def obtener_datos():
     os.makedirs('data', exist_ok=True)
     ruta_archivo = os.path.join('data', 'EURUSD_4H.csv')
-
     if os.path.exists(ruta_archivo):
         print(f"✅ Archivo encontrado: {ruta_archivo}")
         return pd.read_csv(ruta_archivo, index_col=0, parse_dates=True)
@@ -68,7 +66,7 @@ def obtener_datos():
     return df_4h
 
 
-def reportar_metricas(resultados, etiqueta):
+def reportar_metricas(resultados, etiqueta, rr):
     if resultados is None or len(resultados) == 0:
         print(f"\n=== {etiqueta} ===\n  Sin trades.")
         return
@@ -77,9 +75,11 @@ def reportar_metricas(resultados, etiqueta):
     wr = g / len(resultados) * 100
     pnl = resultados['pnl'].sum()
     exp = pnl / len(resultados)
-    print(f"\n=== {etiqueta} ===")
+    breakeven = 1 / (1 + rr) * 100
+    print(f"\n=== {etiqueta} (RR={rr}) ===")
     print(f"Trades: {len(resultados)} | TP: {g} | SL: {p}")
-    print(f"WR: {wr:.2f}% | PnL: {pnl:.2f} R | Expectancy: {exp:.3f} R/trade")
+    print(f"WR: {wr:.2f}% (breakeven {breakeven:.1f}%) | "
+          f"PnL: {pnl:.2f} R | Expectancy: {exp:.3f} R/trade")
 
     res = resultados.copy()
     res['año'] = res['fecha_entrada'].dt.year
@@ -114,7 +114,8 @@ def diagnosticar_trades(resultados, etiqueta):
 def ejecutar_backtest():
     df = obtener_datos()
     print(f"\nDatos: {len(df)} velas 4H ({df.index.min()} → {df.index.max()})")
-    print(f"Simulación objetivo: {SIMULATION_YEAR} | Sesión UTC: {SESSION_START_UTC}:00-{SESSION_END_UTC}:00")
+    print(f"Simulación objetivo: {SIMULATION_YEAR} | "
+          f"Sesión UTC: {SESSION_START_UTC}:00-{SESSION_END_UTC}:00 | RR={RR}")
 
     if len(df) < EMA_PERIOD + 10:
         print(f"⚠️ Muy pocas velas para EMA{EMA_PERIOD}.")
@@ -133,7 +134,7 @@ def ejecutar_backtest():
         s = df_final.groupby(df_final.index.year)[col].sum()
         print(f"  {col}: {dict(s)}")
 
-    print("\n--- 🚀 Comparativa de configuraciones ---")
+    print(f"\n--- 🚀 Comparativa (RR={RR}) ---")
     resultados = {}
     for etiqueta, kwargs in CONFIGS:
         bt = Backtester(df_final.copy(), riesgo_beneficio=RR,
@@ -143,9 +144,8 @@ def ejecutar_backtest():
                         **kwargs)
         res = bt.simular()
         resultados[etiqueta] = res
-        reportar_metricas(res, etiqueta)
+        reportar_metricas(res, etiqueta, RR)
 
-    # Mejor por expectancy
     mejor = max(
         resultados,
         key=lambda k: (resultados[k]['pnl'].sum() / len(resultados[k])
